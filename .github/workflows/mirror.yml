@@ -1,0 +1,37 @@
+name: Mirror Verse release
+# Copies the newest Verse.exe from the Verse server into a GitHub Release,
+# so downloads use GitHub's free bandwidth. Runs every 15 minutes and on demand.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
+permissions:
+  contents: write
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mirror latest build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: https://fzungfqrxncbahekksgw.supabase.co/storage/v1/object/public/downloads/latest.json
+        run: |
+          set -euo pipefail
+          curl -fsSL "$MANIFEST?t=$(date +%s)" -o latest.json
+          ver=$(jq -r .version latest.json)
+          sha=$(jq -r .sha256 latest.json)
+          src=$(jq -r '.source // empty' latest.json)
+          tag="v$ver"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null | grep -qx Verse.exe; then
+            echo "$tag already mirrored"; exit 0
+          fi
+          if [ -z "$src" ]; then echo "No staged build to mirror"; exit 0; fi
+          curl -fsSL "$src?t=$(date +%s)" -o Verse.exe
+          echo "$sha  Verse.exe" | sha256sum -c -
+          jq -r '.notes // ""' latest.json > notes.txt
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" Verse.exe --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" Verse.exe -R "$GITHUB_REPOSITORY" --title "Verse $ver" --notes-file notes.txt --latest
+          fi
+          echo "Mirrored $tag"
